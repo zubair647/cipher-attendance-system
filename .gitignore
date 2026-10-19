@@ -15,6 +15,10 @@ shared-data/db.json
 .env.local
 .env*.local
 
+# Generated deliverables (PDFs, PPTX, build scripts + their node_modules).
+# Kept out of the repo — they're documents, not app code.
+deliverables/
+
 # OS / editor
 .DS_Store
 *.log

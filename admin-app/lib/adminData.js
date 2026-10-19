@@ -60,6 +60,7 @@ function deriveRow(r, mentorsById, today) {
     checkInPhotoId: r.check_in_photo_id || null,
     checkOutPhotoId: r.check_out_photo_id || null,
     leaveReason: r.leave_reason ? String(r.leave_reason) : null,
+    classesReported: num(r.classes_reported),
     hours: status === 'present' ? hours : null,
     status,
   };

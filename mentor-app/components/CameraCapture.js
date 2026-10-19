@@ -16,10 +16,12 @@ export default function CameraCapture({ mode, universityCode }) {
   const router = useRouter();
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const [phase, setPhase] = useState('live'); // live | preview | submitting | saved-offline | denied
+  // Check-in starts on the "how many classes" step; check-out goes straight to camera.
+  const [phase, setPhase] = useState(mode === 'checkin' ? 'classes' : 'live'); // classes | live | preview | submitting | saved-offline | denied
   const [photo, setPhoto] = useState(null);
   const [capturedAt, setCapturedAt] = useState(null);
   const [facingMode, setFacingMode] = useState('environment'); // back camera by default
+  const [classesToday, setClassesToday] = useState(null); // mentor-reported class count (check-in only)
   const [savedItem, setSavedItem] = useState(null);
   const [error, setError] = useState('');
 
@@ -81,7 +83,7 @@ export default function CameraCapture({ mode, universityCode }) {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time } }),
+        body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time }, classes: item.classes }),
         signal: controller.signal,
       });
       clearTimeout(to);
@@ -98,7 +100,7 @@ export default function CameraCapture({ mode, universityCode }) {
   async function confirm() {
     const cap = capturedAt || new Date();
     const parts = istParts(cap);
-    const item = { id: `${Date.now()}_${Math.random().toString(36).slice(2)}`, type: mode, photo, date: parts.date, time: parts.time, createdAt: Date.now() };
+    const item = { id: `${Date.now()}_${Math.random().toString(36).slice(2)}`, type: mode, photo, date: parts.date, time: parts.time, createdAt: Date.now(), classes: mode === 'checkin' ? classesToday : undefined };
     try { await addCapture(item); } catch {} // saved on device before we even try the network
     await uploadFlow(item);
   }
@@ -120,6 +122,58 @@ export default function CameraCapture({ mode, universityCode }) {
     // Network or server hiccup → it's safe on the phone; offer retry.
     setSavedItem(item);
     setPhase('saved-offline');
+  }
+
+  // ── CLASS COUNT (check-in only, before the camera) ──
+  if (phase === 'classes') {
+    const options = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    return (
+      <div className="min-h-screen bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-6 pb-8">
+        <div className="flex items-center justify-between mb-3">
+          <Link href="/" className="text-[15px] text-text-secondary">Cancel</Link>
+          <div className="text-[16px] font-semibold">Check-in</div>
+          <div className="w-[52px]" />
+        </div>
+        <div className="flex-1 flex flex-col justify-center">
+          <div className="bg-surface rounded-2xl shadow-card p-6">
+            <div className="text-[22px] font-bold tracking-[-0.015em] mb-1.5">How many classes today?</div>
+            <p className="text-[14px] text-text-secondary leading-[1.5] mb-4">
+              Enter the number of classes you’re teaching today — this sets your teaching hours for the day.
+            </p>
+            <div className="flex items-start gap-2.5 bg-leave-bg border border-leave-border rounded-xl p-3.5 mb-5">
+              <span className="text-leave-dot text-[16px] leading-none mt-0.5">⚠</span>
+              <span className="text-[13px] text-leave-body leading-[1.45]">
+                Please check your updated <b>{universityCode ? `${universityCode} timetable` : 'timetable'}</b> before entering here.
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-2.5 mb-6">
+              {options.map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setClassesToday(n)}
+                  className={`h-[52px] rounded-xl text-[18px] font-bold border transition ${
+                    classesToday === n
+                      ? 'bg-accent text-white border-accent shadow-button-orange'
+                      : 'bg-white text-text-primary border-border'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => { if (classesToday != null) setPhase('live'); }}
+              disabled={classesToday == null}
+              className="w-full h-[58px] rounded-2xl bg-accent text-white font-semibold text-[16px] shadow-button-orange disabled:opacity-40 disabled:shadow-none"
+            >
+              {classesToday == null
+                ? 'Select the number of classes'
+                : `Continue to check-in (${classesToday} ${classesToday === 1 ? 'class' : 'classes'})`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // ── DENIED ──
@@ -168,6 +222,7 @@ export default function CameraCapture({ mode, universityCode }) {
         <div className="bg-surface rounded-2xl shadow-card p-4 mb-5">
           <Row label="Captured at" value={fmtTime(capturedAt)} />
           <Row label="Date" value={fmtDate(capturedAt)} />
+          {mode === 'checkin' && <Row label="Classes today" value={String(classesToday)} />}
           <Row label="University" value={universityCode} last />
         </div>
         {error && <div className="text-[13px] text-flagged-fg mb-3">{error}</div>}

@@ -4,9 +4,8 @@ var TIMEZONE = 'Asia/Kolkata';
 
 var MENTOR_HEADERS = ['mentor_id','name','email','password_hash','university','created_at'];
 var TIMETABLE_HEADERS = ['timetable_id','mentor_id','effective_from','mon_classes','tue_classes','wed_classes','thu_classes','fri_classes','minutes_per_class','reference_file_id'];
-var ATTENDANCE_HEADERS = ['record_id','mentor_id','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark'];
+var ATTENDANCE_HEADERS = ['record_id','mentor_id','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark','classes_reported'];
 var DAILYHOURS_HEADERS = ['mentor_id','date','hours','source'];
-var PUSH_HEADERS = ['mentor_id','subscription_json','created_at','endpoint'];
 
 // ===== ENTRY POINTS =====
 function doGet(e) { return handleRequest(e); }
@@ -37,9 +36,6 @@ function handleRequest(e) {
       case 'getAttendanceLog': result = getAttendanceLog(params); break;
       case 'editAttendanceRecord': result = editAttendanceRecord(params); break;
       case 'getReports': result = getReports(params); break;
-      case 'savePushSubscription': result = savePushSubscription(params); break;
-      case 'getPushSubscriptions': result = getPushSubscriptions(params); break;
-      case 'deletePushSubscription': result = deletePushSubscription(params); break;
       default: result = { error: 'Unknown action: ' + params.action };
     }
   } catch (err) {
@@ -87,16 +83,45 @@ function getSheet(name, headers) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(name);
   if (!sheet) throw new Error('Missing tab: ' + name);
-  var firstRow = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+  var width = Math.max(sheet.getLastColumn(), headers.length);
+  var firstRow = sheet.getRange(1, 1, 1, width).getValues()[0];
   if (firstRow.every(function (c) { return c === '' || c === null; })) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    return sheet;
   }
+  // Back-fill any newly-added expected headers (e.g. classes_reported) so an
+  // existing sheet picks up a schema change without a manual edit.
+  var existing = firstRow.map(function (c) { return String(c); });
+  headers.forEach(function (h) {
+    if (existing.indexOf(h) === -1) {
+      sheet.getRange(1, existing.length + 1).setValue(h);
+      existing.push(h);
+    }
+  });
   return sheet;
 }
 function mentorsSheet() { return getSheet('Mentors', MENTOR_HEADERS); }
 function timetablesSheet() { return getSheet('Timetables', TIMETABLE_HEADERS); }
 function attendanceSheet() { return getSheet('Attendance', ATTENDANCE_HEADERS); }
 function dailyHoursSheet() { return getSheet('DailyHours', DAILYHOURS_HEADERS); }
+
+// Upsert the single hours tally for a mentor+date. The reports sum every
+// DailyHours row, so there must be exactly ONE row per mentor per day —
+// otherwise a correction or re-computation would double-count (or go missing).
+function setDailyHours_(mentorId, date, hours, source) {
+  var sheet = dailyHoursSheet();
+  var data = sheet.getDataRange().getValues();
+  var mIdx = data[0].indexOf('mentor_id');
+  var dIdx = data[0].indexOf('date');
+  var target = ymd_(date);
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][mIdx]) === String(mentorId) && ymd_(data[i][dIdx]) === target) {
+      sheet.getRange(i + 1, 1, 1, DAILYHOURS_HEADERS.length).setValues([[mentorId, target, hours, source]]);
+      return;
+    }
+  }
+  sheet.appendRow([mentorId, target, hours, source]);
+}
 
 function sheetToObjects(sheet) {
   var data = sheet.getDataRange().getValues();
@@ -179,12 +204,14 @@ function checkIn(p) {
   // so a delayed/retried upload still records the real moment.
   var date = p.client_date ? ymd_(p.client_date) : todayStr();
   var time = p.client_time ? hm_(p.client_time) : nowTimeStr();
+  var classes = (p.classes === undefined || p.classes === null || p.classes === '') ? '' : Number(p.classes);
+  var classesCol = ATTENDANCE_HEADERS.indexOf('classes_reported') + 1;
   var photoId = savePhoto(p.mentor_name, date, 'CheckIn', p.photo_base64);
   return withLock_(function () {
     var sheet = attendanceSheet();
     var rowNum = findRowNumber(sheet, 'record_id', findExistingRecordId(sheet, p.mentor_id, date));
     if (rowNum === -1) {
-      sheet.appendRow([Utilities.getUuid(), p.mentor_id, date, time, photoId, '', '', 'present', '', '', '', '']);
+      sheet.appendRow([Utilities.getUuid(), p.mentor_id, date, time, photoId, '', '', 'present', '', '', '', '', classes]);
       return { success: true, check_in_time: time };
     }
     // Already has a row today. If already checked in, treat a repeat as success
@@ -193,6 +220,7 @@ function checkIn(p) {
     if (existing) return { success: true, check_in_time: hm_(existing), duplicate: true };
     sheet.getRange(rowNum, 4).setValue(time);
     sheet.getRange(rowNum, 5).setValue(photoId);
+    if (classes !== '') sheet.getRange(rowNum, classesCol).setValue(classes);
     return { success: true, check_in_time: time };
   });
 }
@@ -217,25 +245,42 @@ function checkOut(p) {
     if (existingOut) return { success: true, check_out_time: hm_(existingOut), duplicate: true };
     sheet.getRange(rowNum, 6).setValue(time);
     sheet.getRange(rowNum, 7).setValue(photoId);
-    var hours = computeHours(p.mentor_id, date);
+    var classesReported = sheet.getRange(rowNum, ATTENDANCE_HEADERS.indexOf('classes_reported') + 1).getValue();
+    var hours = computeHours(p.mentor_id, date, classesReported);
     sheet.getRange(rowNum, 10).setValue(hours);
-    dailyHoursSheet().appendRow([p.mentor_id, date, hours, 'computed']);
+    setDailyHours_(p.mentor_id, date, hours, 'computed');
     return { success: true, check_out_time: time, hours: hours };
   });
 }
 
-function computeHours(mentorId, dateStr) {
+// Teaching hours for a day = (number of classes) × (minutes per class) ÷ 60.
+// The NUMBER of classes now comes from the mentor at check-in (classesReported),
+// so ops no longer has to maintain a daily timetable. The class LENGTH defaults
+// to 50 minutes, or the mentor's timetable minutes_per_class if one is set.
+// If no class count was reported (e.g. a legacy row or an admin correction with
+// no count), we fall back to the scheduled count from the timetable.
+function computeHours(mentorId, dateStr, classesReported) {
   var target = ymd_(dateStr);
   var versions = sheetToObjects(timetablesSheet())
       .filter(function (t) { return String(t.mentor_id) === String(mentorId) && ymd_(t.effective_from) <= target; })
       .sort(function (a, b) { return ymd_(a.effective_from) < ymd_(b.effective_from) ? 1 : -1; });
-  if (versions.length === 0) return 0;
-  var v = versions[0];
-  var parts = target.split('-');
-  var dayIdx = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])).getDay();
-  var dayKey = ['sun','mon','tue','wed','thu','fri','sat'][dayIdx] + '_classes';
-  var classes = Number(v[dayKey] || 0);
-  return Math.round((classes * Number(v.minutes_per_class) / 60) * 100) / 100;
+  var v = versions[0] || null;
+
+  var minutes = 50;
+  if (v && Number(v.minutes_per_class)) minutes = Number(v.minutes_per_class);
+
+  var classes;
+  if (classesReported !== undefined && classesReported !== null && classesReported !== '' && !isNaN(Number(classesReported))) {
+    classes = Number(classesReported);
+  } else if (v) {
+    var parts = target.split('-');
+    var dayIdx = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])).getDay();
+    var dayKey = ['sun','mon','tue','wed','thu','fri','sat'][dayIdx] + '_classes';
+    classes = Number(v[dayKey] || 0);
+  } else {
+    classes = 0;
+  }
+  return Math.round((classes * minutes / 60) * 100) / 100;
 }
 
 function markLeave(p) {
@@ -254,7 +299,7 @@ function markLeave(p) {
       sheet.getRange(rowNum, 9).setValue(p.reason);
       sheet.getRange(rowNum, 10).setValue(0);
     }
-    dailyHoursSheet().appendRow([p.mentor_id, date, 0, 'leave']);
+    setDailyHours_(p.mentor_id, date, 0, 'leave');
     return { success: true };
   });
 }
@@ -328,39 +373,26 @@ function editAttendanceRecord(p) {
   Object.keys(col).forEach(function (key) {
     if (p[key] !== undefined) sheet.getRange(rowNum, col[key]).setValue(p[key]);
   });
-  if (p.admin_hours_override !== undefined) {
-    var rowVals = sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).getValues()[0];
-    var mentorId = rowVals[1], date = ymd_(rowVals[2]);
-    dailyHoursSheet().appendRow([mentorId, date, p.admin_hours_override, 'admin_override']);
+  // After any edit, recompute the day's hours and keep BOTH the row's
+  // computed_hours column and the DailyHours tally in sync, as a single upsert.
+  // This is what makes "correct a missed check-out" actually populate the hours
+  // (hours come from the timetable), and stops an override from double-counting.
+  var rowVals = sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).getValues()[0];
+  var mentorId = rowVals[1];
+  var date = ymd_(rowVals[2]);
+  var status = String(rowVals[7] || '').toLowerCase();
+  var override = rowVals[10];
+  var hasOverride = override !== '' && override !== null && override !== undefined && !isNaN(Number(override));
+  var hasCheckIn = rowVals[3] !== '' && rowVals[3] !== null;
+  var hasCheckOut = rowVals[5] !== '' && rowVals[5] !== null;
+  var hours = null;
+  if (status === 'leave') hours = 0;
+  else if (hasOverride) hours = Number(override);
+  else if (hasCheckIn && hasCheckOut) hours = computeHours(mentorId, date, rowVals[12]);
+  if (hours !== null) {
+    sheet.getRange(rowNum, 10).setValue(hours);
+    setDailyHours_(mentorId, date, hours, hasOverride ? 'admin_override' : (status === 'leave' ? 'leave' : 'computed'));
   }
-  return { success: true };
-}
-
-// ===== PUSH SUBSCRIPTIONS =====
-function pushSheet() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sh = ss.getSheetByName('PushSubscriptions');
-  if (!sh) { sh = ss.insertSheet('PushSubscriptions'); sh.getRange(1, 1, 1, PUSH_HEADERS.length).setValues([PUSH_HEADERS]); }
-  return sh;
-}
-function savePushSubscription(p) {
-  if (!p.mentor_id || !p.subscription) return { error: 'mentor_id and subscription are required' };
-  var endpoint = p.subscription.endpoint || '';
-  var sheet = pushSheet();
-  var rows = sheetToObjects(sheet);
-  if (rows.some(function (r) { return r.endpoint === endpoint; })) return { success: true, deduped: true };
-  sheet.appendRow([p.mentor_id, JSON.stringify(p.subscription), todayStr(), endpoint]);
-  return { success: true };
-}
-function getPushSubscriptions() {
-  return { subscriptions: sheetToObjects(pushSheet()).map(function (r) {
-    return { mentor_id: r.mentor_id, subscription_json: r.subscription_json, endpoint: r.endpoint };
-  }) };
-}
-function deletePushSubscription(p) {
-  var sheet = pushSheet();
-  var rowNum = findRowNumber(sheet, 'endpoint', p.endpoint);
-  if (rowNum !== -1) sheet.deleteRow(rowNum);
   return { success: true };
 }
 

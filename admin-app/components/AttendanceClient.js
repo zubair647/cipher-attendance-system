@@ -34,12 +34,12 @@ export default function AttendanceClient({ data, filters, onlyFlaggedInitial }) 
   );
 
   function exportCsv() {
-    const header = ['Date', 'Mentor', 'University', 'Check-in', 'Check-out', 'Hours', 'Status', 'Leave reason'];
+    const header = ['Date', 'Mentor', 'University', 'Check-in', 'Check-out', 'Classes', 'Hours', 'Status', 'Leave reason'];
     const lines = [header.join(',')];
     visibleRows.forEach((r) => {
       lines.push([
         r.date, csv(r.mentorName), r.universityCode || '', r.checkInAtFmt || '', r.checkOutAtFmt || '',
-        r.status === 'present' ? r.hours : '', r.status, csv(r.leaveReason || ''),
+        r.classesReported != null ? r.classesReported : '', r.status === 'present' ? r.hours : '', r.status, csv(r.leaveReason || ''),
       ].join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -97,7 +97,12 @@ export default function AttendanceClient({ data, filters, onlyFlaggedInitial }) 
                 leave={r.status === 'leave'} missing={r.status === 'flagged'}
                 onClick={() => r.checkOutPhotoId && setPhoto({ photoId: r.checkOutPhotoId, label: `Check-out photo · ${shortDate(r.date)}, ${r.checkOutAtFmt}`, mentorName: r.mentorName })}
               />
-              <span className="text-[15px] font-semibold">{r.status === 'present' ? r.hours : '—'}</span>
+              <div>
+                <div className="text-[15px] font-semibold">{r.status === 'present' ? r.hours : '—'}</div>
+                {r.status === 'present' && r.classesReported != null && (
+                  <div className="text-[11px] text-text-tertiary">{r.classesReported} {r.classesReported === 1 ? 'class' : 'classes'}</div>
+                )}
+              </div>
               <StatusPill row={r} />
               <div className="text-right">
                 <button onClick={() => setEditRow(r)} className="text-[13px] font-semibold text-accent-ink">Edit</button>

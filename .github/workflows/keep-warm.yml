@@ -6,7 +6,7 @@ name: Keep backend warm
 # 03:00–12:59 UTC = ~08:30–18:30 IST. Adjust the hours if your day differs.
 #
 # Requires one repository secret:
-#   MENTOR_APP_URL → your deployed mentor app base URL (already set for reminders)
+#   MENTOR_APP_URL → your deployed mentor app base URL
 
 on:
   schedule:

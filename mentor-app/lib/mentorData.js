@@ -133,6 +133,8 @@ export async function getMentorHomeData(session) {
     record: todayRec ? {
       checkInAtFmt: prettyTime(todayRec.checkIn),
       checkOutAtFmt: prettyTime(todayRec.checkOut),
+      checkInPhotoId: todayRec.checkInPhotoId,
+      checkOutPhotoId: todayRec.checkOutPhotoId,
       leaveReason: todayRec.leaveReason,
     } : null,
     classesToday,

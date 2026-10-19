@@ -187,11 +187,27 @@ export default function HomeShell({ session, banner }) {
               {status === 'checkedIn' && (
                 <>
                   <div className="h-px bg-border my-4" />
-                  <div className="text-[13px] text-text-secondary">Check-in photo saved · <span className="font-mono">{data.record.checkInAtFmt}</span></div>
+                  <PhotoThumb id={data.record.checkInPhotoId} label="Check-in photo" time={data.record.checkInAtFmt} />
                 </>
               )}
 
-              {(status === 'none' || status === 'checkedOut') && (
+              {status === 'checkedOut' && (
+                <>
+                  <div className="h-px bg-border my-4" />
+                  <div className="flex flex-col gap-3.5">
+                    <PhotoThumb id={data.record.checkInPhotoId} label="Check-in photo" time={data.record.checkInAtFmt} />
+                    <PhotoThumb id={data.record.checkOutPhotoId} label="Check-out photo" time={data.record.checkOutAtFmt} />
+                  </div>
+                  <div className="h-px bg-border my-4" />
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <Metric label="Classes today" value={data.classesToday} />
+                    <Metric label="Hours this month" value={data.monthHours} />
+                    <Metric label="Last check-out" value={data.lastCheckout || '—'} small />
+                  </div>
+                </>
+              )}
+
+              {status === 'none' && (
                 <>
                   <div className="h-px bg-border my-4" />
                   <div className="grid grid-cols-3 gap-2 text-center">
@@ -289,6 +305,38 @@ function statusLabel(d) {
     case 'onLeave': return 'On leave';
     default: return 'Not checked in';
   }
+}
+// A small thumbnail of the mentor's own check-in / check-out photo. Loads
+// lazily AFTER the home screen has painted, so the page still appears instantly.
+function PhotoThumb({ id, label, time }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!id) { setFailed(true); return; }
+    let cancelled = false;
+    fetch(`/api/photo/${id}`, { cache: 'force-cache' })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((j) => { if (!cancelled) { if (j.dataUrl) setSrc(j.dataUrl); else setFailed(true); } })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [id]);
+  return (
+    <div className="flex items-center gap-3">
+      <div className="w-[52px] h-[52px] rounded-xl overflow-hidden bg-border-soft shrink-0 flex items-center justify-center">
+        {src ? (
+          <img src={src} alt={label} className="w-full h-full object-cover" />
+        ) : failed ? (
+          <span className="text-[18px]" aria-hidden>📷</span>
+        ) : (
+          <span className="w-full h-full animate-pulse bg-border-soft" />
+        )}
+      </div>
+      <div>
+        <div className="text-[13px] font-semibold text-text-primary">{label}</div>
+        <div className="text-[13px] text-text-secondary font-mono">{time}</div>
+      </div>
+    </div>
+  );
 }
 function Metric({ label, value, small }) {
   return (

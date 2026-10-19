@@ -69,7 +69,7 @@ async function uploadOne(item) {
     res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time } }),
+      body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time }, classes: item.classes }),
     });
   } catch {
     return 'keep'; // network is down — keep it for later
