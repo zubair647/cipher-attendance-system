@@ -194,15 +194,12 @@ export default function HomeShell({ session, banner }) {
               {status === 'checkedOut' && (
                 <>
                   <div className="h-px bg-border my-4" />
-                  <div className="flex flex-col gap-3.5">
-                    <PhotoThumb id={data.record.checkInPhotoId} label="Check-in photo" time={data.record.checkInAtFmt} />
-                    <PhotoThumb id={data.record.checkOutPhotoId} label="Check-out photo" time={data.record.checkOutAtFmt} />
-                  </div>
+                  <PhotoThumb id={data.record.checkOutPhotoId} label="Check-out photo" time={data.record.checkOutAtFmt} />
                   <div className="h-px bg-border my-4" />
                   <div className="grid grid-cols-3 gap-2 text-center">
+                    <Metric label="Checked in" value={data.record.checkInAtFmt || '—'} small />
                     <Metric label="Classes today" value={data.classesToday} />
                     <Metric label="Hours this month" value={data.monthHours} />
-                    <Metric label="Last check-out" value={data.lastCheckout || '—'} small />
                   </div>
                 </>
               )}
@@ -260,7 +257,7 @@ export default function HomeShell({ session, banner }) {
           ) : (
             <>
               {status === 'none' && (
-                <Link href="/checkin" className="h-16 rounded-2xl bg-accent text-white text-[19px] font-semibold shadow-button-orange flex items-center justify-center gap-2.5">
+                <Link href={data.expectedClassesToday != null ? `/checkin?expected=${data.expectedClassesToday}` : '/checkin'} className="h-16 rounded-2xl bg-accent text-white text-[19px] font-semibold shadow-button-orange flex items-center justify-center gap-2.5">
                   <Circle size={16} strokeWidth={2.5} /> Check in
                 </Link>
               )}

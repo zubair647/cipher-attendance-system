@@ -1,4 +1,4 @@
-import { callBackend, normDate, normTime, prettyTime, num, scheduledClassesFor } from '@cipher/shared';
+import { callBackend, normDate, normTime, prettyTime, num, scheduledClassesFor, activeTimetableFor } from '@cipher/shared';
 
 const IST = 'Asia/Kolkata';
 const WEEK = [
@@ -30,6 +30,7 @@ function mapRecord(r) {
     checkOutPhotoId: r.check_out_photo_id || null,
     leaveReason: r.leave_reason ? String(r.leave_reason) : null,
     hours: override != null ? override : num(r.computed_hours),
+    classesReported: num(r.classes_reported),
     isLeave: String(r.status).toLowerCase() === 'leave' || !!r.leave_reason,
   };
 }
@@ -79,7 +80,17 @@ export async function getMentorHomeData(session) {
   let greeting = `Hey ${firstName}, good ${timeOfDay}.`;
   if (timeOfDay === 'morning' && status === 'none') greeting += ' It’s time for check-in.';
 
-  const classesToday = scheduledClassesFor(timetables, mentorId, today);
+  // Prefer the number the mentor actually reported at check-in today; fall back
+  // to the timetable projection before they've checked in.
+  const classesToday = (todayRec && todayRec.classesReported != null)
+    ? todayRec.classesReported
+    : scheduledClassesFor(timetables, mentorId, today);
+
+  // The timetable's expected class count for today (null if no timetable is set).
+  // Used at check-in to flag when the mentor's entry differs from the schedule.
+  const expectedClassesToday = activeTimetableFor(timetables, mentorId, today)
+    ? scheduledClassesFor(timetables, mentorId, today)
+    : null;
 
   // Lifetime + this-month rollups from completed (present) days.
   const monthPrefix = today.slice(0, 7);
@@ -87,7 +98,7 @@ export async function getMentorHomeData(session) {
   records.forEach((r) => {
     if (r.isLeave) return;
     if (r.checkIn && r.checkOut) {
-      lifetimeClasses += scheduledClassesFor(timetables, mentorId, r.date);
+      lifetimeClasses += (r.classesReported != null ? r.classesReported : scheduledClassesFor(timetables, mentorId, r.date));
       const h = r.hours || 0;
       lifetimeHours += h;
       if (r.date.startsWith(monthPrefix)) monthHours += h;
@@ -138,6 +149,7 @@ export async function getMentorHomeData(session) {
       leaveReason: todayRec.leaveReason,
     } : null,
     classesToday,
+    expectedClassesToday,
     lifetimeClasses,
     lifetimeHours,
     monthHours,

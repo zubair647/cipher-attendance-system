@@ -12,7 +12,7 @@ function istParts(d) {
   };
 }
 
-export default function CameraCapture({ mode, universityCode }) {
+export default function CameraCapture({ mode, universityCode, expectedClasses = null }) {
   const router = useRouter();
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -40,7 +40,16 @@ export default function CameraCapture({ mode, universityCode }) {
     let cancelled = false;
     async function start() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode }, audio: false });
+        // Ask for a high-resolution stream (up to 1080p) so captures are sharp;
+        // `ideal` lets the device fall back gracefully if it can't hit it.
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        });
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
@@ -55,18 +64,21 @@ export default function CameraCapture({ mode, universityCode }) {
   function capture() {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
-    // Compress: cap the longest side at 1280px and use JPEG quality 0.7, so the
-    // upload is small and fast even on mobile data.
-    const maxDim = 1280;
+    // Capture at up to 1600px on the longest side, JPEG quality 0.85 — sharp
+    // enough to read a board, about half the file size of a full-res frame, so
+    // check-in uploads fast and the home thumbnail loads quickly.
+    const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
     const cw = Math.round(video.videoWidth * scale);
     const ch = Math.round(video.videoHeight * scale);
     const canvas = document.createElement('canvas');
     canvas.width = cw; canvas.height = ch;
     const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     if (facingMode === 'user') { ctx.translate(cw, 0); ctx.scale(-1, 1); } // mirror selfies only
     ctx.drawImage(video, 0, 0, cw, ch);
-    setPhoto(canvas.toDataURL('image/jpeg', 0.7));
+    setPhoto(canvas.toDataURL('image/jpeg', 0.85));
     setCapturedAt(new Date());
     stopStream();
     setPhase('preview');
@@ -162,13 +174,49 @@ export default function CameraCapture({ mode, universityCode }) {
               ))}
             </div>
             <button
-              onClick={() => { if (classesToday != null) setPhase('live'); }}
+              onClick={() => {
+                if (classesToday == null) return;
+                // If the mentor's count differs from their timetable, confirm first.
+                if (expectedClasses != null && classesToday !== expectedClasses) setPhase('confirm-classes');
+                else setPhase('live');
+              }}
               disabled={classesToday == null}
               className="w-full h-[58px] rounded-2xl bg-accent text-white font-semibold text-[16px] shadow-button-orange disabled:opacity-40 disabled:shadow-none"
             >
               {classesToday == null
                 ? 'Select the number of classes'
                 : `Continue to check-in (${classesToday} ${classesToday === 1 ? 'class' : 'classes'})`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── CONFIRM CHANGED SCHEDULE (check-in count differs from the timetable) ──
+  if (phase === 'confirm-classes') {
+    return (
+      <div className="min-h-screen bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-6 pb-8">
+        <div className="flex items-center justify-between mb-3">
+          <button onClick={() => setPhase('classes')} className="text-[15px] text-text-secondary">Back</button>
+          <div className="text-[16px] font-semibold">Check-in</div>
+          <div className="w-[52px]" />
+        </div>
+        <div className="flex-1 flex flex-col justify-center">
+          <div className="bg-surface rounded-2xl shadow-card p-6 text-center">
+            <div className="w-12 h-12 rounded-full bg-leave-bg text-leave-fg flex items-center justify-center mx-auto mb-4 text-[24px] font-bold">?</div>
+            <div className="text-[20px] font-bold tracking-[-0.015em] mb-2">Has your schedule changed?</div>
+            <p className="text-[14px] text-text-secondary leading-[1.55] mb-5">
+              Your {universityCode ? `${universityCode} ` : ''}timetable has <b>{expectedClasses} {expectedClasses === 1 ? 'class' : 'classes'}</b> for today,
+              but you selected <b>{classesToday} {classesToday === 1 ? 'class' : 'classes'}</b>.
+            </p>
+            <button onClick={() => setPhase('live')}
+              className="w-full h-[56px] rounded-2xl bg-accent text-white font-semibold text-[16px] shadow-button-orange mb-3">
+              Yes, it changed — use {classesToday}
+            </button>
+            <button onClick={() => setPhase('classes')}
+              className="w-full h-[52px] rounded-2xl border border-border bg-white font-medium text-[15px]">
+              No, let me fix it
             </button>
           </div>
         </div>

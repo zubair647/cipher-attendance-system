@@ -75,9 +75,11 @@ function mentorsByIdMap(mentors) {
 // ───────────────────────── Overview ─────────────────────────
 export async function getOverviewData() {
   const today = istToday();
+  // The overview only needs recent data (30-day chart, this month, flagged), so
+  // limit the fetch to the last ~45 days — keeps it fast as history grows.
   const [mentors, logRes] = await Promise.all([
     fetchMentors(),
-    callBackend('getAttendanceLog', {}),
+    callBackend('getAttendanceLog', { start_date: addDaysStr(today, -45) }),
   ]);
   const byId = mentorsByIdMap(mentors);
   const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today));
@@ -145,11 +147,16 @@ function mapVersion(t) {
   };
 }
 export async function getTimetableData(mentorId) {
-  const mentors = await fetchMentors();
-  if (!mentorId) mentorId = mentors[0]?.id;
+  const mentorsP = fetchMentors();
+  if (!mentorId) { const m = await mentorsP; mentorId = m[0]?.id; }
+  if (!mentorId) return null;
+  // Fetch the mentor list and this mentor's timetable in parallel (one wave).
+  const [mentors, ttRes] = await Promise.all([
+    mentorsP,
+    callBackend('getTimetable', { mentor_id: mentorId }),
+  ]);
   const mentor = mentors.find((m) => m.id === mentorId);
   if (!mentor) return null;
-  const ttRes = await callBackend('getTimetable', { mentor_id: mentorId });
   const versions = (ttRes.versions || []).map(mapVersion)
     .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1));
   // Fill effectiveTo for history (day before the next-newer version starts).
@@ -196,14 +203,17 @@ function mondayOf(dateStr) {
 }
 export async function getReportsData({ mentorId, from = '', to = '' }) {
   const today = istToday();
-  const mentors = await fetchMentors();
-  if (!mentorId) mentorId = mentors[0]?.id;
-  const mentor = mentors.find((m) => m.id === mentorId);
-  if (!mentor) return null;
-  const [repRes, logRes] = await Promise.all([
+  const mentorsP = fetchMentors();
+  if (!mentorId) { const m = await mentorsP; mentorId = m[0]?.id; }
+  if (!mentorId) return null;
+  // Fetch mentors, reports and the log all in parallel (one wave instead of two).
+  const [mentors, repRes, logRes] = await Promise.all([
+    mentorsP,
     callBackend('getReports', Object.assign({ mentor_id: mentorId }, from ? { start_date: from } : {}, to ? { end_date: to } : {})),
     callBackend('getAttendanceLog', { mentor_id: mentorId }),
   ]);
+  const mentor = mentors.find((m) => m.id === mentorId);
+  if (!mentor) return null;
   const byId = mentorsByIdMap(mentors);
   const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today)).sort((a, b) => (a.date < b.date ? 1 : -1));
 
