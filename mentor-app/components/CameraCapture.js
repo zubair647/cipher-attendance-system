@@ -140,13 +140,13 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   if (phase === 'classes') {
     const options = [0, 1, 2, 3, 4, 5, 6, 7, 8];
     return (
-      <div className="min-h-screen bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-6 pb-8">
-        <div className="flex items-center justify-between mb-3">
+      <div className="screen-fit bg-canvas flex flex-col max-w-[480px] mx-auto px-5 overflow-y-auto">
+        <div className="shrink-0 flex items-center justify-between pt-5 pb-3">
           <Link href="/" className="text-[15px] text-text-secondary">Cancel</Link>
           <div className="text-[16px] font-semibold">Check-in</div>
           <div className="w-[52px]" />
         </div>
-        <div className="flex-1 flex flex-col justify-center">
+        <div className="my-auto w-full py-2">
           <div className="bg-surface rounded-2xl shadow-card p-6">
             <div className="text-[22px] font-bold tracking-[-0.015em] mb-1.5">How many classes today?</div>
             <p className="text-[14px] text-text-secondary leading-[1.5] mb-4">
@@ -196,13 +196,13 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   // ── CONFIRM CHANGED SCHEDULE (check-in count differs from the timetable) ──
   if (phase === 'confirm-classes') {
     return (
-      <div className="min-h-screen bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-6 pb-8">
-        <div className="flex items-center justify-between mb-3">
+      <div className="screen-fit bg-canvas flex flex-col max-w-[480px] mx-auto px-5 overflow-y-auto">
+        <div className="shrink-0 flex items-center justify-between pt-5 pb-3">
           <button onClick={() => setPhase('classes')} className="text-[15px] text-text-secondary">Back</button>
           <div className="text-[16px] font-semibold">Check-in</div>
           <div className="w-[52px]" />
         </div>
-        <div className="flex-1 flex flex-col justify-center">
+        <div className="my-auto w-full py-2">
           <div className="bg-surface rounded-2xl shadow-card p-6 text-center">
             <div className="w-12 h-12 rounded-full bg-leave-bg text-leave-fg flex items-center justify-center mx-auto mb-4 text-[24px] font-bold">?</div>
             <div className="text-[20px] font-bold tracking-[-0.015em] mb-2">Has your schedule changed?</div>
@@ -227,7 +227,7 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   // ── DENIED ──
   if (phase === 'denied') {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center px-5">
+      <div className="screen-fit bg-canvas flex items-center justify-center px-5 py-6 overflow-y-auto">
         <div className="w-full max-w-[400px] bg-surface rounded-2xl shadow-card p-6">
           <div className="w-11 h-11 rounded-full bg-flagged-bg flex items-center justify-center text-flagged-fg text-[20px] font-bold mb-4">!</div>
           <div className="text-[20px] font-bold tracking-[-0.015em] mb-2">Camera access is blocked</div>
@@ -243,7 +243,7 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   // ── SAVED OFFLINE (retry popup) ──
   if (phase === 'saved-offline') {
     return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center px-5">
+      <div className="screen-fit bg-canvas flex items-center justify-center px-5 py-6 overflow-y-auto">
         <div className="w-full max-w-[400px] bg-surface rounded-2xl shadow-card p-6 text-center">
           <div className="w-12 h-12 rounded-full bg-leave-bg flex items-center justify-center text-leave-fg mx-auto mb-4 text-[22px]">⟳</div>
           <div className="text-[20px] font-bold tracking-[-0.015em] mb-2">Couldn’t upload yet</div>
@@ -261,37 +261,39 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   if (phase === 'preview' || phase === 'submitting') {
     const busy = phase === 'submitting';
     return (
-      <div className="min-h-screen bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-6 pb-8">
-        <div className="text-center text-[16px] font-semibold mb-4">Confirm {mode === 'checkin' ? 'check-in' : 'check-out'}</div>
-        <div className="relative rounded-3xl overflow-hidden bg-camera-bg mb-4" style={{ aspectRatio: '3/4' }}>
+      <div className="screen-fit bg-canvas flex flex-col max-w-[480px] mx-auto px-5 pt-5 overflow-hidden" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)' }}>
+        <div className="shrink-0 text-center text-[16px] font-semibold mb-3">Confirm {mode === 'checkin' ? 'check-in' : 'check-out'}</div>
+        <div className="flex-1 min-h-0 relative rounded-3xl overflow-hidden bg-camera-bg mb-3">
           <img src={photo} alt="Captured" className="w-full h-full object-cover" />
           <div className="absolute left-3 bottom-3 bg-black/45 text-white text-[12px] font-mono px-2.5 py-1 rounded-full">{fmtMeta(capturedAt, universityCode)}</div>
         </div>
-        <div className="bg-surface rounded-2xl shadow-card p-4 mb-5">
-          <Row label="Captured at" value={fmtTime(capturedAt)} />
-          <Row label="Date" value={fmtDate(capturedAt)} />
-          {mode === 'checkin' && <Row label="Classes today" value={String(classesToday)} />}
-          <Row label="University" value={universityCode} last />
+        <div className="shrink-0">
+          <div className="bg-surface rounded-2xl shadow-card px-4 py-1.5 mb-3">
+            <Row label="Captured at" value={fmtTime(capturedAt)} />
+            <Row label="Date" value={fmtDate(capturedAt)} />
+            {mode === 'checkin' && <Row label="Classes today" value={String(classesToday)} />}
+            <Row label="University" value={universityCode} last />
+          </div>
+          {error && <div className="text-[13px] text-flagged-fg mb-2">{error}</div>}
+          <button onClick={confirm} disabled={busy} className="w-full h-[56px] rounded-2xl bg-accent text-white font-semibold text-[17px] shadow-button-orange mb-2.5 disabled:opacity-70">
+            {busy ? 'Uploading…' : confirmLabel}
+          </button>
+          {!busy && <button onClick={retakePhoto} className="w-full h-[50px] rounded-2xl border border-border bg-white font-medium text-[15px]">Retake photo</button>}
+          {busy && <div className="text-center text-[13px] text-text-secondary">Saved on your phone — sending to the server…</div>}
         </div>
-        {error && <div className="text-[13px] text-flagged-fg mb-3">{error}</div>}
-        <button onClick={confirm} disabled={busy} className="w-full h-[60px] rounded-2xl bg-accent text-white font-semibold text-[17px] shadow-button-orange mb-3 disabled:opacity-70">
-          {busy ? 'Uploading…' : confirmLabel}
-        </button>
-        {!busy && <button onClick={retakePhoto} className="w-full h-14 rounded-2xl border border-border bg-white font-medium text-[15px]">Retake photo</button>}
-        {busy && <div className="text-center text-[13px] text-text-secondary">Saved on your phone — sending to the server…</div>}
       </div>
     );
   }
 
   // ── LIVE ──
   return (
-    <div className="min-h-screen bg-camera-bg flex flex-col">
-      <div className="flex items-center justify-between px-4 pt-5 pb-3">
+    <div className="screen-fit bg-camera-bg flex flex-col overflow-hidden">
+      <div className="shrink-0 flex items-center justify-between px-4 pt-4 pb-2">
         <Link href="/" className="text-white text-[16px] font-medium">Cancel</Link>
         <div className="text-white text-[16px] font-semibold">{title}</div>
         <div className="w-[52px]" />
       </div>
-      <div className="flex-1 mx-4 mb-4 rounded-3xl overflow-hidden relative bg-black">
+      <div className="flex-1 min-h-0 mx-4 mb-3 rounded-3xl overflow-hidden relative bg-black">
         <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover"
           style={{ transform: facingMode === 'user' ? 'scaleX(-1)' : 'none' }} />
         {/* Framing guide — a rounded rectangle, since mentors photograph the attendance board */}
@@ -299,12 +301,12 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
           style={{ inset: '14% 10%', borderColor: 'rgba(255,255,255,.45)' }} />
         <div className="absolute left-3 bottom-3 bg-black/45 text-white text-[12px] font-mono px-2.5 py-1 rounded-full">{fmtMeta(new Date(), universityCode)}</div>
       </div>
-      <div className="flex flex-col items-center pb-8 px-4">
-        <div className="text-white/70 text-[14px] mb-4 text-center">Line up the attendance board in the frame, then tap to capture.</div>
-        <button onClick={capture} className="w-[82px] h-[82px] rounded-full flex items-center justify-center" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,.35)' }}>
-          <span className="w-16 h-16 rounded-full bg-accent" style={{ boxShadow: '0 0 24px rgba(242,135,31,.5)' }} />
+      <div className="shrink-0 flex flex-col items-center px-4 pt-1" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)' }}>
+        <div className="text-white/70 text-[13px] mb-2.5 text-center">Line up the attendance board in the frame, then tap to capture.</div>
+        <button onClick={capture} className="w-[76px] h-[76px] rounded-full flex items-center justify-center shrink-0" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,.35)' }}>
+          <span className="w-[60px] h-[60px] rounded-full bg-accent" style={{ boxShadow: '0 0 24px rgba(242,135,31,.5)' }} />
         </button>
-        <button onClick={() => setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))} className="text-white/80 text-[14px] mt-4">
+        <button onClick={() => setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))} className="text-white/80 text-[14px] mt-2.5">
           Switch camera ({facingMode === 'user' ? 'front' : 'back'})
         </button>
       </div>

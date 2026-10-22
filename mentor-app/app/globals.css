@@ -20,6 +20,12 @@ input, textarea, button {
   color: #9AA0AA;
 }
 
+/* Fit the ACTUAL visible viewport on phones. Plain 100vh includes the area
+   behind the browser's address/nav bars, which pushes bottom buttons (like the
+   camera shutter) off-screen on many phones. 100dvh tracks the real visible
+   height so action buttons always stay on screen. 100vh is the fallback. */
+.screen-fit { height: 100vh; height: 100dvh; }
+
 /* ───────────────────────── Loading splash ─────────────────────────
    Dark background (#232932) matches the app icon and the native launch
    splash, so opening the installed app reads as one continuous screen. */
