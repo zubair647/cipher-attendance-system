@@ -82,7 +82,7 @@ export async function getOverviewData() {
     callBackend('getAttendanceLog', { start_date: addDaysStr(today, -45) }),
   ]);
   const byId = mentorsByIdMap(mentors);
-  const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today));
+  const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today)).filter((r) => r.date);
 
   const monthPrefix = today.slice(0, 7);
   let hoursThisMonth = 0;
@@ -177,7 +177,8 @@ export async function getAttendanceLog({ mentorId = '', universityId = '', from 
     callBackend('getAttendanceLog', Object.assign({}, mentorId ? { mentor_id: mentorId } : {}, from ? { start_date: from } : {}, to ? { end_date: to } : {})),
   ]);
   const byId = mentorsByIdMap(mentors);
-  let rows = (logRes.records || []).map((r) => deriveRow(r, byId, today));
+  // Drop malformed rows with no usable date so one bad sheet row can't break the page.
+  let rows = (logRes.records || []).map((r) => deriveRow(r, byId, today)).filter((r) => r.date);
   if (universityId) rows = rows.filter((r) => String(r.universityCode) === universityId);
   rows.sort((a, b) => (a.date < b.date ? 1 : -1));
 
@@ -215,7 +216,7 @@ export async function getReportsData({ mentorId, from = '', to = '' }) {
   const mentor = mentors.find((m) => m.id === mentorId);
   if (!mentor) return null;
   const byId = mentorsByIdMap(mentors);
-  const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today)).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const rows = (logRes.records || []).map((r) => deriveRow(r, byId, today)).filter((r) => r.date).sort((a, b) => (a.date < b.date ? 1 : -1));
 
   const presentDays = rows.filter((r) => r.status === 'present').length;
   const leaveDays = rows.filter((r) => r.status === 'leave').length;
