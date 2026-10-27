@@ -440,6 +440,44 @@ function editAttendanceRecord(p) {
   return { success: true };
 }
 
+// ── One-click repair ────────────────────────────────────────────────────
+// Recomputes computed_hours AND the DailyHours tally for EVERY attendance row
+// from its stored classes_reported (and any admin override / leave). Use this to
+// fix rows that logged 0 hours because the class count wasn't recorded at the
+// time of check-out. Safe to run repeatedly.
+// To run: in the editor, pick RECOMPUTE_ALL_HOURS in the function dropdown → Run.
+function cellOf_(headers, row, name) { var c = headers.indexOf(name); return c >= 0 ? row[c] : ''; }
+function RECOMPUTE_ALL_HOURS() {
+  var sheet = attendanceSheet();
+  var headers = headerRow_(sheet);
+  var data = sheet.getDataRange().getValues();
+  var hc = colIndex_(headers, 'computed_hours');
+  var fixed = 0;
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i];
+    if (row.join('') === '') continue;
+    var mentorId = cellOf_(headers, row, 'mentor_id');
+    var date = ymd_(cellOf_(headers, row, 'date'));
+    if (!date) continue;
+    var status = String(cellOf_(headers, row, 'status') || '').toLowerCase();
+    var override = cellOf_(headers, row, 'admin_hours_override');
+    var hasOverride = override !== '' && override !== null && !isNaN(Number(override));
+    var hasCheckIn = cellOf_(headers, row, 'check_in_time') !== '' && cellOf_(headers, row, 'check_in_time') !== null;
+    var hasCheckOut = cellOf_(headers, row, 'check_out_time') !== '' && cellOf_(headers, row, 'check_out_time') !== null;
+    var hours = null;
+    if (status === 'leave') hours = 0;
+    else if (hasOverride) hours = Number(override);
+    else if (hasCheckIn && hasCheckOut) hours = computeHours(mentorId, date, cellOf_(headers, row, 'classes_reported'));
+    if (hours !== null && hc) {
+      sheet.getRange(i + 1, hc).setValue(hours);
+      setDailyHours_(mentorId, date, hours, hasOverride ? 'admin_override' : (status === 'leave' ? 'leave' : 'computed'), cellOf_(headers, row, 'mentor_name'));
+      fixed++;
+    }
+  }
+  Logger.log('Recomputed hours for ' + fixed + ' row(s).');
+  return 'Recomputed hours for ' + fixed + ' row(s).';
+}
+
 function getReports(p) {
   var rows = sheetToObjects(dailyHoursSheet())
       .filter(function (r) { return String(r.mentor_id) === String(p.mentor_id); })
