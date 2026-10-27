@@ -49,7 +49,7 @@ function deriveRow(r, mentorsById, today) {
   return {
     id: r.record_id,
     mentorId: r.mentor_id,
-    mentorName: mentor?.name || r.mentor_id,
+    mentorName: mentor?.name || r.mentor_name || r.mentor_id,
     universityCode: mentor?.university || '',
     date,
     checkIn, checkOut,

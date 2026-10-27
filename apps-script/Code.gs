@@ -4,8 +4,8 @@ var TIMEZONE = 'Asia/Kolkata';
 
 var MENTOR_HEADERS = ['mentor_id','name','email','password_hash','university','created_at'];
 var TIMETABLE_HEADERS = ['timetable_id','mentor_id','effective_from','mon_classes','tue_classes','wed_classes','thu_classes','fri_classes','minutes_per_class','reference_file_id'];
-var ATTENDANCE_HEADERS = ['record_id','mentor_id','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark','classes_reported'];
-var DAILYHOURS_HEADERS = ['mentor_id','date','hours','source'];
+var ATTENDANCE_HEADERS = ['record_id','mentor_id','mentor_name','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark','classes_reported'];
+var DAILYHOURS_HEADERS = ['mentor_id','mentor_name','date','hours','source'];
 
 // ===== ENTRY POINTS =====
 function doGet(e) { return handleRequest(e); }
@@ -89,9 +89,11 @@ function getSheet(name, headers) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     return sheet;
   }
-  // Back-fill any newly-added expected headers (e.g. classes_reported) so an
-  // existing sheet picks up a schema change without a manual edit.
+  // Back-fill any newly-added expected headers (e.g. mentor_name) so an existing
+  // sheet picks up a schema change without a manual edit. Trailing blank cells
+  // are ignored so the new header lands right after the last real column.
   var existing = firstRow.map(function (c) { return String(c); });
+  while (existing.length && existing[existing.length - 1] === '') existing.pop();
   headers.forEach(function (h) {
     if (existing.indexOf(h) === -1) {
       sheet.getRange(1, existing.length + 1).setValue(h);
@@ -105,22 +107,46 @@ function timetablesSheet() { return getSheet('Timetables', TIMETABLE_HEADERS); }
 function attendanceSheet() { return getSheet('Attendance', ATTENDANCE_HEADERS); }
 function dailyHoursSheet() { return getSheet('DailyHours', DAILYHOURS_HEADERS); }
 
+// ── Column-name helpers ──────────────────────────────────────────────────
+// These read the sheet's LIVE header row, so columns can be reordered, and new
+// columns added, without breaking any write. (This is what lets you drag the
+// mentor_name column wherever you like in the sheet.)
+function headerRow_(sheet) {
+  var width = Math.max(sheet.getLastColumn(), 1);
+  return sheet.getRange(1, 1, 1, width).getValues()[0].map(function (c) { return String(c); });
+}
+function colIndex_(headers, name) { return headers.indexOf(name) + 1; } // 1-based; 0 if absent
+function buildRow_(headers, obj) {
+  return headers.map(function (h) { return (obj[h] !== undefined && obj[h] !== null) ? obj[h] : ''; });
+}
+// A mentor's display name, looked up from the Mentors tab by id — so every
+// logged row carries a human-readable name alongside the id.
+function mentorNameById_(mentorId) {
+  var rows = sheetToObjects(mentorsSheet());
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i].mentor_id) === String(mentorId)) return rows[i].name;
+  }
+  return '';
+}
+
 // Upsert the single hours tally for a mentor+date. The reports sum every
 // DailyHours row, so there must be exactly ONE row per mentor per day —
 // otherwise a correction or re-computation would double-count (or go missing).
-function setDailyHours_(mentorId, date, hours, source) {
+function setDailyHours_(mentorId, date, hours, source, mentorName) {
   var sheet = dailyHoursSheet();
+  var headers = headerRow_(sheet);
   var data = sheet.getDataRange().getValues();
-  var mIdx = data[0].indexOf('mentor_id');
-  var dIdx = data[0].indexOf('date');
+  var mIdx = headers.indexOf('mentor_id');
+  var dIdx = headers.indexOf('date');
   var target = ymd_(date);
+  var arr = buildRow_(headers, { mentor_id: mentorId, mentor_name: mentorName || '', date: target, hours: hours, source: source });
   for (var i = 1; i < data.length; i++) {
     if (String(data[i][mIdx]) === String(mentorId) && ymd_(data[i][dIdx]) === target) {
-      sheet.getRange(i + 1, 1, 1, DAILYHOURS_HEADERS.length).setValues([[mentorId, target, hours, source]]);
+      sheet.getRange(i + 1, 1, 1, headers.length).setValues([arr]);
       return;
     }
   }
-  sheet.appendRow([mentorId, target, hours, source]);
+  sheet.appendRow(arr);
 }
 
 function sheetToObjects(sheet) {
@@ -205,22 +231,29 @@ function checkIn(p) {
   var date = p.client_date ? ymd_(p.client_date) : todayStr();
   var time = p.client_time ? hm_(p.client_time) : nowTimeStr();
   var classes = (p.classes === undefined || p.classes === null || p.classes === '') ? '' : Number(p.classes);
-  var classesCol = ATTENDANCE_HEADERS.indexOf('classes_reported') + 1;
+  var mname = mentorNameById_(p.mentor_id) || p.mentor_name || '';
   var photoId = savePhoto(p.mentor_name, date, 'CheckIn', p.photo_base64);
   return withLock_(function () {
     var sheet = attendanceSheet();
+    var headers = headerRow_(sheet);
     var rowNum = findRowNumber(sheet, 'record_id', findExistingRecordId(sheet, p.mentor_id, date));
     if (rowNum === -1) {
-      sheet.appendRow([Utilities.getUuid(), p.mentor_id, date, time, photoId, '', '', 'present', '', '', '', '', classes]);
+      sheet.appendRow(buildRow_(headers, {
+        record_id: Utilities.getUuid(), mentor_id: p.mentor_id, mentor_name: mname,
+        date: date, check_in_time: time, check_in_photo_id: photoId, status: 'present',
+        classes_reported: classes
+      }));
       return { success: true, check_in_time: time };
     }
     // Already has a row today. If already checked in, treat a repeat as success
     // (idempotent — a retried upload won't create a duplicate).
-    var existing = sheet.getRange(rowNum, 4).getValue();
+    var ciCol = colIndex_(headers, 'check_in_time');
+    var existing = sheet.getRange(rowNum, ciCol).getValue();
     if (existing) return { success: true, check_in_time: hm_(existing), duplicate: true };
-    sheet.getRange(rowNum, 4).setValue(time);
-    sheet.getRange(rowNum, 5).setValue(photoId);
-    if (classes !== '') sheet.getRange(rowNum, classesCol).setValue(classes);
+    sheet.getRange(rowNum, ciCol).setValue(time);
+    sheet.getRange(rowNum, colIndex_(headers, 'check_in_photo_id')).setValue(photoId);
+    if (classes !== '') sheet.getRange(rowNum, colIndex_(headers, 'classes_reported')).setValue(classes);
+    var ncCol = colIndex_(headers, 'mentor_name'); if (ncCol) sheet.getRange(rowNum, ncCol).setValue(mname);
     return { success: true, check_in_time: time };
   });
 }
@@ -235,20 +268,24 @@ function findExistingRecordId(sheet, mentorId, date) {
 function checkOut(p) {
   var date = p.client_date ? ymd_(p.client_date) : todayStr();
   var time = p.client_time ? hm_(p.client_time) : nowTimeStr();
+  var mname = mentorNameById_(p.mentor_id) || p.mentor_name || '';
   var photoId = savePhoto(p.mentor_name, date, 'CheckOut', p.photo_base64);
   return withLock_(function () {
     var sheet = attendanceSheet();
+    var headers = headerRow_(sheet);
     var rowNum = findRowNumber(sheet, 'record_id', findExistingRecordId(sheet, p.mentor_id, date));
     if (rowNum === -1) return { error: 'No check-in found for today' };
     // Idempotent: if already checked out, a retry is a success, not a double.
-    var existingOut = sheet.getRange(rowNum, 6).getValue();
+    var coCol = colIndex_(headers, 'check_out_time');
+    var existingOut = sheet.getRange(rowNum, coCol).getValue();
     if (existingOut) return { success: true, check_out_time: hm_(existingOut), duplicate: true };
-    sheet.getRange(rowNum, 6).setValue(time);
-    sheet.getRange(rowNum, 7).setValue(photoId);
-    var classesReported = sheet.getRange(rowNum, ATTENDANCE_HEADERS.indexOf('classes_reported') + 1).getValue();
+    sheet.getRange(rowNum, coCol).setValue(time);
+    sheet.getRange(rowNum, colIndex_(headers, 'check_out_photo_id')).setValue(photoId);
+    var classesReported = sheet.getRange(rowNum, colIndex_(headers, 'classes_reported')).getValue();
     var hours = computeHours(p.mentor_id, date, classesReported);
-    sheet.getRange(rowNum, 10).setValue(hours);
-    setDailyHours_(p.mentor_id, date, hours, 'computed');
+    sheet.getRange(rowNum, colIndex_(headers, 'computed_hours')).setValue(hours);
+    var ncCol = colIndex_(headers, 'mentor_name'); if (ncCol) sheet.getRange(rowNum, ncCol).setValue(mname);
+    setDailyHours_(p.mentor_id, date, hours, 'computed', mname);
     return { success: true, check_out_time: time, hours: hours };
   });
 }
@@ -285,21 +322,27 @@ function computeHours(mentorId, dateStr, classesReported) {
 
 function markLeave(p) {
   var date = ymd_(p.date || todayStr());
+  var mname = mentorNameById_(p.mentor_id) || '';
   return withLock_(function () {
     var sheet = attendanceSheet();
+    var headers = headerRow_(sheet);
     var rowNum = findRowNumber(sheet, 'record_id', findExistingRecordId(sheet, p.mentor_id, date));
-    if (rowNum !== -1 && sheet.getRange(rowNum, 4).getValue()) {
+    if (rowNum !== -1 && sheet.getRange(rowNum, colIndex_(headers, 'check_in_time')).getValue()) {
       return { error: 'Cannot mark leave after check-in' };
     }
     if (rowNum === -1) {
-      sheet.appendRow([Utilities.getUuid(), p.mentor_id, date, '', '', '', '', 'leave', p.reason, 0, '', '']);
+      sheet.appendRow(buildRow_(headers, {
+        record_id: Utilities.getUuid(), mentor_id: p.mentor_id, mentor_name: mname,
+        date: date, status: 'leave', leave_reason: p.reason, computed_hours: 0
+      }));
     } else {
-      if (sheet.getRange(rowNum, 8).getValue() === 'leave') return { success: true, duplicate: true };
-      sheet.getRange(rowNum, 8).setValue('leave');
-      sheet.getRange(rowNum, 9).setValue(p.reason);
-      sheet.getRange(rowNum, 10).setValue(0);
+      if (sheet.getRange(rowNum, colIndex_(headers, 'status')).getValue() === 'leave') return { success: true, duplicate: true };
+      sheet.getRange(rowNum, colIndex_(headers, 'status')).setValue('leave');
+      sheet.getRange(rowNum, colIndex_(headers, 'leave_reason')).setValue(p.reason);
+      sheet.getRange(rowNum, colIndex_(headers, 'computed_hours')).setValue(0);
+      var ncCol = colIndex_(headers, 'mentor_name'); if (ncCol) sheet.getRange(rowNum, ncCol).setValue(mname);
     }
-    setDailyHours_(p.mentor_id, date, 0, 'leave');
+    setDailyHours_(p.mentor_id, date, 0, 'leave', mname);
     return { success: true };
   });
 }
@@ -367,31 +410,32 @@ function getAttendanceLog(p) {
 
 function editAttendanceRecord(p) {
   var sheet = attendanceSheet();
+  var headers = headerRow_(sheet);
   var rowNum = findRowNumber(sheet, 'record_id', p.record_id);
   if (rowNum === -1) return { error: 'Record not found' };
-  var col = { check_in_time: 4, check_out_time: 6, admin_hours_override: 11, admin_remark: 12 };
-  Object.keys(col).forEach(function (key) {
-    if (p[key] !== undefined) sheet.getRange(rowNum, col[key]).setValue(p[key]);
+  ['check_in_time', 'check_out_time', 'admin_hours_override', 'admin_remark'].forEach(function (key) {
+    if (p[key] !== undefined) { var c = colIndex_(headers, key); if (c) sheet.getRange(rowNum, c).setValue(p[key]); }
   });
   // After any edit, recompute the day's hours and keep BOTH the row's
   // computed_hours column and the DailyHours tally in sync, as a single upsert.
-  // This is what makes "correct a missed check-out" actually populate the hours
-  // (hours come from the timetable), and stops an override from double-counting.
-  var rowVals = sheet.getRange(rowNum, 1, 1, ATTENDANCE_HEADERS.length).getValues()[0];
-  var mentorId = rowVals[1];
-  var date = ymd_(rowVals[2]);
-  var status = String(rowVals[7] || '').toLowerCase();
-  var override = rowVals[10];
+  // This is what makes "correct a missed check-out" actually populate the hours,
+  // and stops an override from double-counting.
+  var rowVals = sheet.getRange(rowNum, 1, 1, headers.length).getValues()[0];
+  function cell(name) { var c = colIndex_(headers, name); return c ? rowVals[c - 1] : ''; }
+  var mentorId = cell('mentor_id');
+  var date = ymd_(cell('date'));
+  var status = String(cell('status') || '').toLowerCase();
+  var override = cell('admin_hours_override');
   var hasOverride = override !== '' && override !== null && override !== undefined && !isNaN(Number(override));
-  var hasCheckIn = rowVals[3] !== '' && rowVals[3] !== null;
-  var hasCheckOut = rowVals[5] !== '' && rowVals[5] !== null;
+  var hasCheckIn = cell('check_in_time') !== '' && cell('check_in_time') !== null;
+  var hasCheckOut = cell('check_out_time') !== '' && cell('check_out_time') !== null;
   var hours = null;
   if (status === 'leave') hours = 0;
   else if (hasOverride) hours = Number(override);
-  else if (hasCheckIn && hasCheckOut) hours = computeHours(mentorId, date, rowVals[12]);
+  else if (hasCheckIn && hasCheckOut) hours = computeHours(mentorId, date, cell('classes_reported'));
   if (hours !== null) {
-    sheet.getRange(rowNum, 10).setValue(hours);
-    setDailyHours_(mentorId, date, hours, hasOverride ? 'admin_override' : (status === 'leave' ? 'leave' : 'computed'));
+    var hc = colIndex_(headers, 'computed_hours'); if (hc) sheet.getRange(rowNum, hc).setValue(hours);
+    setDailyHours_(mentorId, date, hours, hasOverride ? 'admin_override' : (status === 'leave' ? 'leave' : 'computed'), cell('mentor_name'));
   }
   return { success: true };
 }
