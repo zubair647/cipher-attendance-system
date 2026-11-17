@@ -60,15 +60,6 @@ Then open in your browser:
 - **Mentor app:** http://localhost:3000
 - **Admin app:** http://localhost:3001
 
-### Demo logins
-
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@cipherschools.com` | `admin123` |
-| Mentor (any of the 6 seeded mentors) | `aditi.sharma@cipherschools.com` | `mentor123` |
-
-All 6 mentor emails are in `packages/shared/seed.js` if you want the others
-(same password for all: `mentor123`).
 
 ### About the camera
 
