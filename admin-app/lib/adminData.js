@@ -59,6 +59,8 @@ function deriveRow(r, mentorsById, today) {
     checkOutTimeValue: checkOut || '',
     checkInPhotoId: r.check_in_photo_id || null,
     checkOutPhotoId: r.check_out_photo_id || null,
+    checkInUploaded: String(r.check_in_method || '').toLowerCase() === 'uploaded',
+    checkOutUploaded: String(r.check_out_method || '').toLowerCase() === 'uploaded',
     leaveReason: r.leave_reason ? String(r.leave_reason) : null,
     classesReported: num(r.classes_reported),
     hours: status === 'present' ? hours : null,

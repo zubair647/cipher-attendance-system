@@ -34,13 +34,15 @@ function wipeAllDataForPilot_(confirm) {
   }
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var cleared = [];
+  // Clear EVERYTHING (including the header row) so the backend rebuilds clean,
+  // correctly-ordered headers — this also repairs any column drift from earlier
+  // schema changes, so data and headers always line up for the pilot.
   ['Mentors', 'Timetables', 'Attendance', 'DailyHours'].forEach(function (name) {
     var sh = ss.getSheetByName(name);
-    if (sh && sh.getLastRow() > 1) {
-      sh.deleteRows(2, sh.getLastRow() - 1); // keep row 1 (headers)
-      cleared.push(name);
-    }
+    if (sh) { sh.clearContents(); cleared.push(name); }
   });
+  // Rebuild clean headers immediately so the tabs aren't left empty.
+  mentorsSheet(); timetablesSheet(); attendanceSheet(); dailyHoursSheet();
 
   var trashed = 0;
   try {

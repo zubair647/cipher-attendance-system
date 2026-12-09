@@ -34,11 +34,13 @@ export default function AttendanceClient({ data, filters, onlyFlaggedInitial }) 
   );
 
   function exportCsv() {
-    const header = ['Date', 'Mentor', 'University', 'Check-in', 'Check-out', 'Classes', 'Hours', 'Status', 'Leave reason'];
+    const header = ['Date', 'Mentor', 'University', 'Check-in', 'Check-in source', 'Check-out', 'Check-out source', 'Classes', 'Hours', 'Status', 'Leave reason'];
     const lines = [header.join(',')];
     visibleRows.forEach((r) => {
       lines.push([
-        r.date, csv(r.mentorName), r.universityCode || '', r.checkInAtFmt || '', r.checkOutAtFmt || '',
+        r.date, csv(r.mentorName), r.universityCode || '',
+        r.checkInAtFmt || '', r.checkInPhotoId ? (r.checkInUploaded ? 'uploaded' : 'live') : '',
+        r.checkOutAtFmt || '', r.checkOutPhotoId ? (r.checkOutUploaded ? 'uploaded' : 'live') : '',
         r.classesReported != null ? r.classesReported : '', r.status === 'present' ? r.hours : '', r.status, csv(r.leaveReason || ''),
       ].join(','));
     });
@@ -91,10 +93,10 @@ export default function AttendanceClient({ data, filters, onlyFlaggedInitial }) 
                 <div className="text-[15px] font-semibold">{shortDate(r.date)}</div>
                 <div className="text-[12px] text-text-tertiary">{r.mentorName}</div>
               </div>
-              <Thumb photoId={r.checkInPhotoId} time={r.checkInAtFmt} leave={r.status === 'leave'} onClick={() => r.checkInPhotoId && setPhoto({ photoId: r.checkInPhotoId, label: `Check-in photo · ${shortDate(r.date)}, ${r.checkInAtFmt}`, mentorName: r.mentorName })} />
+              <Thumb photoId={r.checkInPhotoId} time={r.checkInAtFmt} leave={r.status === 'leave'} uploaded={r.checkInUploaded} onClick={() => r.checkInPhotoId && setPhoto({ photoId: r.checkInPhotoId, label: `Check-in photo · ${shortDate(r.date)}, ${r.checkInAtFmt}`, mentorName: r.mentorName })} />
               <Thumb
                 photoId={r.checkOutPhotoId} time={r.status === 'flagged' ? '—' : r.status === 'in_progress' ? 'in progress' : r.checkOutAtFmt}
-                leave={r.status === 'leave'} missing={r.status === 'flagged'}
+                leave={r.status === 'leave'} missing={r.status === 'flagged'} uploaded={r.checkOutUploaded}
                 onClick={() => r.checkOutPhotoId && setPhoto({ photoId: r.checkOutPhotoId, label: `Check-out photo · ${shortDate(r.date)}, ${r.checkOutAtFmt}`, mentorName: r.mentorName })}
               />
               <div>
@@ -131,17 +133,22 @@ function Stat({ label, value, flagged }) {
   );
 }
 
-function Thumb({ photoId, time, leave, missing, onClick }) {
+function Thumb({ photoId, time, leave, missing, uploaded, onClick }) {
   if (leave) return <span className="text-[14px] text-text-tertiary">—</span>;
   return (
     <button onClick={onClick} disabled={!photoId} className="flex items-center gap-2.5 text-left disabled:cursor-default">
       <span
         className={`w-[34px] h-[34px] rounded-[9px] border flex items-center justify-center shrink-0 ${photoId ? 'bg-canvas border-border text-text-tertiary' : 'bg-canvas border-border'}`}
-        title={photoId ? 'View photo' : 'No photo'}
+        title={photoId ? (uploaded ? 'Uploaded photo — review' : 'View photo') : 'No photo'}
       >
         {photoId ? <Camera size={15} /> : null}
       </span>
-      <span className={`text-[15px] ${missing ? 'text-flagged-fg font-semibold' : ''}`}>{time || '—'}</span>
+      <span className="min-w-0">
+        <span className={`block text-[15px] ${missing ? 'text-flagged-fg font-semibold' : ''}`}>{time || '—'}</span>
+        {uploaded && photoId && (
+          <span className="inline-block mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-leave-fg bg-leave-bg border border-leave-border rounded px-1.5 py-[1px]">Uploaded</span>
+        )}
+      </span>
     </button>
   );
 }

@@ -4,7 +4,7 @@ var TIMEZONE = 'Asia/Kolkata';
 
 var MENTOR_HEADERS = ['mentor_id','name','email','password_hash','university','created_at'];
 var TIMETABLE_HEADERS = ['timetable_id','mentor_id','effective_from','mon_classes','tue_classes','wed_classes','thu_classes','fri_classes','minutes_per_class','reference_file_id'];
-var ATTENDANCE_HEADERS = ['record_id','mentor_id','mentor_name','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark','classes_reported'];
+var ATTENDANCE_HEADERS = ['record_id','mentor_id','mentor_name','date','check_in_time','check_in_photo_id','check_out_time','check_out_photo_id','status','leave_reason','computed_hours','admin_hours_override','admin_remark','classes_reported','check_in_method','check_out_method'];
 var DAILYHOURS_HEADERS = ['mentor_id','mentor_name','date','hours','source'];
 
 // ===== ENTRY POINTS =====
@@ -232,6 +232,9 @@ function checkIn(p) {
   var time = p.client_time ? hm_(p.client_time) : nowTimeStr();
   var classes = (p.classes === undefined || p.classes === null || p.classes === '') ? '' : Number(p.classes);
   var mname = mentorNameById_(p.mentor_id) || p.mentor_name || '';
+  // How the photo was supplied: a live in-app capture, or an upload from the
+  // phone gallery (the fallback a mentor uses if they missed the live photo).
+  var method = (p.method === 'uploaded') ? 'uploaded' : 'live';
   var photoId = savePhoto(p.mentor_name, date, 'CheckIn', p.photo_base64);
   return withLock_(function () {
     var sheet = attendanceSheet();
@@ -241,7 +244,7 @@ function checkIn(p) {
       sheet.appendRow(buildRow_(headers, {
         record_id: Utilities.getUuid(), mentor_id: p.mentor_id, mentor_name: mname,
         date: date, check_in_time: time, check_in_photo_id: photoId, status: 'present',
-        classes_reported: classes
+        classes_reported: classes, check_in_method: method
       }));
       return { success: true, check_in_time: time };
     }
@@ -253,6 +256,7 @@ function checkIn(p) {
     sheet.getRange(rowNum, ciCol).setValue(time);
     sheet.getRange(rowNum, colIndex_(headers, 'check_in_photo_id')).setValue(photoId);
     if (classes !== '') sheet.getRange(rowNum, colIndex_(headers, 'classes_reported')).setValue(classes);
+    var cimCol = colIndex_(headers, 'check_in_method'); if (cimCol) sheet.getRange(rowNum, cimCol).setValue(method);
     var ncCol = colIndex_(headers, 'mentor_name'); if (ncCol) sheet.getRange(rowNum, ncCol).setValue(mname);
     return { success: true, check_in_time: time };
   });
@@ -269,6 +273,7 @@ function checkOut(p) {
   var date = p.client_date ? ymd_(p.client_date) : todayStr();
   var time = p.client_time ? hm_(p.client_time) : nowTimeStr();
   var mname = mentorNameById_(p.mentor_id) || p.mentor_name || '';
+  var method = (p.method === 'uploaded') ? 'uploaded' : 'live';
   var photoId = savePhoto(p.mentor_name, date, 'CheckOut', p.photo_base64);
   return withLock_(function () {
     var sheet = attendanceSheet();
@@ -281,6 +286,7 @@ function checkOut(p) {
     if (existingOut) return { success: true, check_out_time: hm_(existingOut), duplicate: true };
     sheet.getRange(rowNum, coCol).setValue(time);
     sheet.getRange(rowNum, colIndex_(headers, 'check_out_photo_id')).setValue(photoId);
+    var comCol = colIndex_(headers, 'check_out_method'); if (comCol) sheet.getRange(rowNum, comCol).setValue(method);
     var classesReported = sheet.getRange(rowNum, colIndex_(headers, 'classes_reported')).getValue();
     var hours = computeHours(p.mentor_id, date, classesReported);
     sheet.getRange(rowNum, colIndex_(headers, 'computed_hours')).setValue(hours);
@@ -360,14 +366,20 @@ function getMentors() {
   }) };
 }
 function addMentor(p) {
-  mentorsSheet().appendRow([Utilities.getUuid(), p.name, p.email, hashPassword(p.password), p.university, todayStr()]);
+  var sheet = mentorsSheet();
+  var headers = headerRow_(sheet);
+  sheet.appendRow(buildRow_(headers, {
+    mentor_id: Utilities.getUuid(), name: p.name, email: p.email,
+    password_hash: hashPassword(p.password), university: p.university, created_at: todayStr()
+  }));
   return { success: true };
 }
 function updateMentorPassword(p) {
   var sheet = mentorsSheet();
+  var headers = headerRow_(sheet);
   var rowNum = findRowNumber(sheet, 'mentor_id', p.mentor_id);
   if (rowNum === -1) return { error: 'Mentor not found' };
-  sheet.getRange(rowNum, 4).setValue(hashPassword(p.new_password));
+  sheet.getRange(rowNum, colIndex_(headers, 'password_hash')).setValue(hashPassword(p.new_password));
   return { success: true };
 }
 function deleteMentor(p) {
@@ -387,9 +399,14 @@ function getTimetable(p) {
   return { versions: versions };
 }
 function updateTimetable(p) {
-  timetablesSheet().appendRow([Utilities.getUuid(), p.mentor_id, ymd_(p.effective_from),
-    p.mon_classes, p.tue_classes, p.wed_classes, p.thu_classes, p.fri_classes,
-    p.minutes_per_class, p.reference_file_id || '']);
+  var sheet = timetablesSheet();
+  var headers = headerRow_(sheet);
+  sheet.appendRow(buildRow_(headers, {
+    timetable_id: Utilities.getUuid(), mentor_id: p.mentor_id, effective_from: ymd_(p.effective_from),
+    mon_classes: p.mon_classes, tue_classes: p.tue_classes, wed_classes: p.wed_classes,
+    thu_classes: p.thu_classes, fri_classes: p.fri_classes,
+    minutes_per_class: p.minutes_per_class, reference_file_id: p.reference_file_id || ''
+  }));
   return { success: true };
 }
 

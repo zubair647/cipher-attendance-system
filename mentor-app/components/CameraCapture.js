@@ -24,6 +24,10 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
   const [classesToday, setClassesToday] = useState(null); // mentor-reported class count (check-in only)
   const [savedItem, setSavedItem] = useState(null);
   const [error, setError] = useState('');
+  // Upload fallback (phase 'upload'): the mentor missed the live photo and picks
+  // it from their phone gallery, entering the time they actually checked in/out.
+  const [uploadTime, setUploadTime] = useState(''); // HH:mm (24h) the mentor enters
+  const [uploading, setUploading] = useState(false);
 
   const endpoint = mode === 'checkin' ? '/api/checkin' : '/api/checkout';
   const title = mode === 'checkin' ? 'Check-in photo' : 'Check-out photo';
@@ -95,7 +99,7 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time }, classes: item.classes }),
+        body: JSON.stringify({ photo: item.photo, capturedAt: { date: item.date, time: item.time }, classes: item.classes, method: item.method }),
         signal: controller.signal,
       });
       clearTimeout(to);
@@ -132,6 +136,78 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
       return;
     }
     // Network or server hiccup → it's safe on the phone; offer retry.
+    setSavedItem(item);
+    setPhase('saved-offline');
+  }
+
+  // ── UPLOAD FALLBACK ──
+  // Open the upload screen. Default the time to "now" (IST) but let the mentor
+  // correct it to when they actually checked in/out.
+  function openUpload() {
+    stopStream();
+    setPhoto(null); setError('');
+    setUploadTime(istParts(new Date()).time);
+    setPhase('upload');
+  }
+
+  // Re-encode a gallery photo the same way a live capture is (≤1600px, JPEG 0.85)
+  // so uploads stay small and the home thumbnail loads quickly.
+  function compressFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const cw = Math.round(img.width * scale);
+        const ch = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = cw; canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, cw, ch);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('read')); };
+      img.src = url;
+    });
+  }
+
+  async function onFilePicked(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ''; // allow re-picking the same file
+    if (!file) return;
+    setError('');
+    try { setPhoto(await compressFile(file)); }
+    catch { setError('That image couldn’t be read. Please pick another photo.'); }
+  }
+
+  async function confirmUpload() {
+    if (!photo || uploading) return;
+    setUploading(true); setError('');
+    const parts = istParts(new Date());
+    const time = uploadTime || parts.time;
+    const item = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      type: mode, photo, date: parts.date, time, createdAt: Date.now(),
+      classes: mode === 'checkin' ? classesToday : undefined,
+      method: 'uploaded',
+    };
+    try { await addCapture(item); } catch {} // held on the phone first
+    const r = await attemptUpload(item);
+    if (r.ok) {
+      await removeCapture(item.id).catch(() => {});
+      router.push(`/?banner=${bannerKey}`); router.refresh();
+      return;
+    }
+    if (r.status === 409 || /already|duplicate|no check-in/i.test(r.error || '')) {
+      await removeCapture(item.id).catch(() => {});
+      router.push('/'); router.refresh();
+      return;
+    }
+    // Network/server hiccup → keep it on the phone and offer retry.
+    setUploading(false);
     setSavedItem(item);
     setPhase('saved-offline');
   }
@@ -224,6 +300,65 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
     );
   }
 
+  // ── UPLOAD A PHOTO INSTEAD (fallback when the live photo was missed) ──
+  if (phase === 'upload') {
+    const isIn = mode === 'checkin';
+    return (
+      <div className="screen-fit bg-canvas flex flex-col max-w-[480px] mx-auto px-5 overflow-y-auto">
+        <div className="shrink-0 flex items-center justify-between pt-5 pb-3">
+          <button onClick={() => setPhase('live')} className="text-[15px] text-text-secondary">Back</button>
+          <div className="text-[16px] font-semibold">{isIn ? 'Check-in' : 'Check-out'} · upload</div>
+          <div className="w-[52px]" />
+        </div>
+        <div className="my-auto w-full py-2">
+          <div className="bg-surface rounded-2xl shadow-card p-6">
+            <div className="text-[20px] font-bold tracking-[-0.015em] mb-1.5">Upload your {isIn ? 'check-in' : 'check-out'} photo</div>
+            <p className="text-[13.5px] text-text-secondary leading-[1.5] mb-4">
+              Use this only if you couldn’t take a live photo. Pick the photo from your phone, then enter the time you actually {isIn ? 'checked in' : 'checked out'} today.
+            </p>
+
+            {photo ? (
+              <div className="relative rounded-2xl overflow-hidden bg-camera-bg mb-4" style={{ aspectRatio: '4 / 3' }}>
+                <img src={photo} alt="Selected" className="w-full h-full object-cover" />
+                <button onClick={() => setPhoto(null)} className="absolute top-2 right-2 bg-black/55 text-white text-[12px] px-2.5 py-1 rounded-full">Change</button>
+              </div>
+            ) : (
+              <label className="flex flex-col items-center justify-center gap-1.5 border-2 border-dashed border-border rounded-2xl py-8 mb-4 cursor-pointer">
+                <span className="text-[26px]">🖼️</span>
+                <span className="text-[14px] font-medium text-text-primary">Choose photo from your phone</span>
+                <span className="text-[12px] text-text-secondary">Opens your gallery</span>
+                <input type="file" accept="image/*" className="hidden" onChange={onFilePicked} />
+              </label>
+            )}
+
+            <label className="block text-[13px] font-semibold mb-1.5">Time you {isIn ? 'checked in' : 'checked out'} (today)</label>
+            <input type="time" value={uploadTime} onChange={(e) => setUploadTime(e.target.value)}
+              className="w-full h-[50px] rounded-xl border border-border px-4 text-[16px] bg-white mb-4" />
+
+            {isIn && (
+              <div className="flex items-center justify-between bg-canvas rounded-xl px-4 py-3 mb-4">
+                <span className="text-[13.5px] text-text-secondary">Classes today</span>
+                <span className="text-[15px] font-semibold">{classesToday != null ? classesToday : '—'}</span>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2 bg-leave-bg border border-leave-border rounded-xl p-3 mb-4">
+              <span className="text-leave-dot text-[14px] leading-none mt-0.5">ⓘ</span>
+              <span className="text-[12px] text-leave-body leading-[1.45]">Uploaded photos are flagged for the ops team to review. A live photo is always preferred.</span>
+            </div>
+
+            {error && <div className="text-[13px] text-flagged-fg mb-3">{error}</div>}
+
+            <button onClick={confirmUpload} disabled={!photo || uploading}
+              className="w-full h-[56px] rounded-2xl bg-accent text-white font-semibold text-[16px] shadow-button-orange disabled:opacity-40 disabled:shadow-none">
+              {uploading ? 'Uploading…' : `Upload ${isIn ? 'check-in' : 'check-out'}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ── DENIED ──
   if (phase === 'denied') {
     return (
@@ -234,7 +369,8 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
           <p className="text-[15px] leading-[1.55] text-text-secondary mb-4">This app needs the camera to take your {mode === 'checkin' ? 'check-in' : 'check-out'} photo.</p>
           <div className="bg-canvas rounded-xl p-3.5 text-[13px] font-mono text-text-secondary mb-5">Settings → Site settings → Camera → Allow</div>
           <button onClick={() => setPhase('live')} className="w-full h-[58px] rounded-2xl bg-accent text-white font-semibold text-[16px] shadow-button-orange mb-3">Try again</button>
-          <Link href="/" className="block text-center w-full h-[54px] leading-[54px] rounded-2xl border border-border font-medium text-[15px]">Ask ops to record it manually</Link>
+          <button onClick={openUpload} className="w-full h-[54px] rounded-2xl border border-border bg-white font-medium text-[15px] mb-2.5">Upload a photo instead</button>
+          <Link href="/" className="block text-center w-full h-[50px] leading-[50px] text-[14px] text-text-secondary">Go to home</Link>
         </div>
       </div>
     );
@@ -306,9 +442,13 @@ export default function CameraCapture({ mode, universityCode, expectedClasses = 
         <button onClick={capture} className="w-[76px] h-[76px] rounded-full flex items-center justify-center shrink-0" style={{ boxShadow: '0 0 0 4px rgba(255,255,255,.35)' }}>
           <span className="w-[60px] h-[60px] rounded-full bg-accent" style={{ boxShadow: '0 0 24px rgba(242,135,31,.5)' }} />
         </button>
-        <button onClick={() => setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))} className="text-white/80 text-[14px] mt-2.5">
-          Switch camera ({facingMode === 'user' ? 'front' : 'back'})
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 mt-2.5">
+          <button onClick={() => setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))} className="text-white/80 text-[14px]">
+            Switch camera ({facingMode === 'user' ? 'front' : 'back'})
+          </button>
+          <span className="text-white/25 text-[14px]">·</span>
+          <button onClick={openUpload} className="text-white/80 text-[14px]">Upload a photo instead</button>
+        </div>
       </div>
     </div>
   );
